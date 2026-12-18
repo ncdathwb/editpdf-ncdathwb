@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sửa nội dung PDF</title>
+<!-- 1 file duy nhất: upload lên Vercel/Netlify/GitHub Pages là chạy. Thư viện mupdf.js (AGPL) tải từ CDN jsDelivr. -->
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📝</text></svg>">
+<style>
+:root {
+  --bg: #f4f5f7; --card: #fff; --text: #1f2328; --muted: #6b7280;
+  --line: #e5e7eb; --primary: #2563eb; --primary-d: #1d4ed8;
+  --success: #16a34a; --warn-bg: #fff7ed; --warn: #c2410c; --edited: #fef9c3;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic", sans-serif;
+  background: var(--bg); color: var(--text); font-size: 14px; }
+header { padding: 20px 24px 8px; max-width: 1400px; margin: 0 auto; }
+h1 { margin: 0 0 4px; font-size: 22px; }
+.sub { margin: 0; color: var(--muted); }
+main { max-width: 1400px; margin: 0 auto; padding: 8px 24px 40px; display: grid; gap: 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+h2 { margin: 0 0 12px; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+h2 small { font-weight: 400; color: var(--muted); }
+.step { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--primary); color: #fff; font-size: 13px; }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.actions { margin-top: 12px; }
+
+.drop { flex: 2 1 320px; display: flex; align-items: center; gap: 10px; padding: 18px;
+  border: 2px dashed #cbd5e1; border-radius: 10px; cursor: pointer; background: #f8fafc; transition: .15s; }
+.drop.small { flex: 1 1 220px; }
+.drop:hover, .drop.over { border-color: var(--primary); background: #eff6ff; }
+.drop.has-file { border-style: solid; border-color: var(--success); background: #f0fdf4; }
+.drop-icon { font-size: 24px; }
+
+button { font: inherit; padding: 9px 16px; border-radius: 8px; border: 1px solid var(--line);
+  background: #fff; cursor: pointer; transition: .15s; }
+button:hover:not(:disabled) { background: #f3f4f6; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+button.primary:hover:not(:disabled) { background: var(--primary-d); }
+button.success { background: var(--success); color: #fff; border-color: var(--success); }
+button.success:hover:not(:disabled) { filter: brightness(.95); }
+.check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; }
+
+.status { margin-top: 10px; color: var(--muted); white-space: pre-line; }
+.status.ok { color: var(--success); }
+.status.err { color: #dc2626; }
+
+.filters input[type=search] { flex: 1 1 240px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.filters select { padding: 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+
+.table-wrap { margin-top: 10px; max-height: 460px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+th { position: sticky; top: 0; background: #f9fafb; font-weight: 600; z-index: 1; white-space: nowrap; }
+td.num { color: var(--muted); white-space: nowrap; }
+td.orig { max-width: 260px; word-break: break-all; }
+td.font { max-width: 160px; font-size: 12px; color: var(--muted); word-break: break-all; }
+.col-new { min-width: 240px; }
+td input { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+td input:focus { outline: 2px solid var(--primary); border-color: transparent; }
+tr.edited td { background: var(--edited); }
+tr.selected td { box-shadow: inset 0 0 0 9999px rgba(37, 99, 235, .08); }
+tbody tr { cursor: pointer; }
+.swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 1px solid #0002; vertical-align: middle; margin-right: 4px; }
+.hint { color: var(--muted); margin: 8px 0 0; font-size: 13px; }
+
+.warnings:empty { display: none; }
+.warnings { margin-top: 12px; padding: 10px 12px; background: var(--warn-bg); color: var(--warn); border-radius: 8px; white-space: pre-line; }
+
+.tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+.tab.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+.preview { display: grid; gap: 16px; }
+.preview.side .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.page-box { position: relative; border: 1px solid var(--line); background: #fff; }
+.page-box img { display: block; width: 100%; height: auto; }
+.page-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.hl { position: absolute; border: 2px solid #ef4444; background: rgba(239, 68, 68, .12); pointer-events: none; border-radius: 2px; animation: blink 1s ease 2; }
+@keyframes blink { 50% { opacity: .2; } }
+
+.loading { position: fixed; inset: 0; background: rgba(255, 255, 255, .7); z-index: 50;
+  display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 12px; }
+.loading[hidden] { display: none; }
+.spinner { width: 40px; height: 40px; border: 4px solid #dbeafe; border-top-color: var(--primary); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>📝 Sửa nội dung PDF</h1>
+  <p class="sub">Quét chữ → sửa trong ô → cập nhật xem preview → tải về. File chỉ xử lý trên trình duyệt của bạn, không gửi lên server.</p>
+</header>
+
+<main>
+  <!-- BƯỚC 1 -->
+  <section class="card">
+    <h2><span class="step">1</span> Chọn file</h2>
+    <div class="row">
+      <label class="drop" id="pdfDrop">
+        <input type="file" id="pdfInput" accept=".pdf,application/pdf" hidden>
+        <span class="drop-icon">📄</span>
+        <span id="pdfName">Kéo thả file PDF vào đây hoặc bấm để chọn</span>
+      </label>
+      <label class="drop small" id="fontDrop">
+        <input type="file" id="fontInput" accept=".ttf,.otf,.ttc" hidden>
+        <span class="drop-icon">🔤</span>
+        <span id="fontName">File font (không bắt buộc, .ttf/.otf)</span>
+      </label>
+    </div>
+    <div class="row actions">
+      <button id="scanBtn" class="primary" disabled>🔍 Quét nội dung</button>
+      <label class="check"><input type="checkbox" id="shrinkCb" checked> Tự co chữ nếu dài hơn ô cũ</label>
+    </div>
+    <div id="status" class="status">Đang tải thư viện PDF…</div>
+  </section>
+
+  <!-- BƯỚC 2 -->
+  <section class="card" id="editCard" hidden>
+    <h2><span class="step">2</span> Sửa nội dung <small id="countInfo"></small></h2>
+    <div class="row filters">
+      <input type="search" id="searchInput" placeholder="Tìm chữ, vd: 198円">
+      <select id="pageSelect"><option value="all">Tất cả trang</option></select>
+      <label class="check"><input type="checkbox" id="onlyChanged"> Chỉ hiện chỗ đã sửa</label>
+    </div>
+    <div class="table-wrap">
+      <table id="spanTable">
+        <thead>
+          <tr><th>ID</th><th>Trang</th><th>Nội dung gốc</th><th class="col-new">Nội dung mới</th><th>Font</th><th>Cỡ</th><th>Màu</th><th>Hướng</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="hint">💡 Bấm vào một dòng để xem vị trí chữ trên preview. Để trống ô "Nội dung mới" = xoá chữ đó.</p>
+    <div class="row actions">
+      <button id="updateBtn" class="primary">🔄 Cập nhật preview</button>
+      <button id="resetBtn">↩️ Huỷ mọi thay đổi</button>
+      <button id="downloadBtn" class="success" disabled>⬇️ Tải về PDF</button>
+    </div>
+    <div id="warnings" class="warnings"></div>
+  </section>
+
+  <!-- BƯỚC 3 -->
+  <section class="card" id="previewCard" hidden>
+    <h2><span class="step">3</span> Preview</h2>
+    <div class="tabs">
+      <button class="tab active" data-view="orig">Bản gốc</button>
+      <button class="tab" data-view="edited" id="editedTab" disabled>Bản đã sửa</button>
+      <button class="tab" data-view="side" id="sideTab" disabled>So sánh 2 bản</button>
+    </div>
+    <div id="preview" class="preview"></div>
+  </section>
+</main>
+
+<div id="loading" class="loading" hidden><div class="spinner"></div><span id="loadingText">Đang xử lý…</span></div>
+
+<script type="module">
+// Thư viện MuPDF (WebAssembly) tải từ CDN
+const MUPDF_URL = "https://cdn.jsdelivr.net/npm/mupdf@1.28.6/dist/mupdf.js";
+
+// =============================================================
+//  editor-core.js – quét chữ / sửa chữ trong PDF bằng mupdf.js
+//  Dùng được cả trong trình duyệt và Node (để test)
+// =============================================================
+
+let mupdf = null;
+function setMupdf(m) { mupdf = m; }
+
+// ---------- 1. Quét ----------
+// Gom các ký tự liền nhau cùng font, cỡ chữ, màu thành 1 "đoạn" (span)
+function scanPdf(bytes) {
+  const doc = new mupdf.PDFDocument(bytes);
+  const spans = [];
+  const pageSizes = [];
+  const n = doc.countPages();
+  for (let p = 0; p < n; p++) {
+    const page = doc.loadPage(p);
+    const b = page.getBounds();
+    pageSizes.push([b[2] - b[0], b[3] - b[1], b[0], b[1]]);
+    const st = page.toStructuredText("preserve-whitespace");
+    let cur = null, lineDir = [1, 0], lineWmode = 0;
+    const flush = () => {
+      if (cur && cur.text.trim()) {
+        cur.text = cur.text.replace(/\s+$/, "");
+        spans.push(cur);
+      }
+      cur = null;
+    };
+    st.walk({
+      beginLine(bbox, wmode, dir) { flush(); lineDir = dir; lineWmode = wmode; },
+      endLine() { flush(); },
+      onChar(c, origin, font, size, quad, color) {
+        const xs = [quad[0], quad[2], quad[4], quad[6]];
+        const ys = [quad[1], quad[3], quad[5], quad[7]];
+        const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+        const fname = font.getName();
+        const col = toRGB(color);
+        const same = cur && cur.font === fname && Math.abs(cur.size - size) < 0.05 &&
+          cur.colorHex === rgbHex(col);
+        if (!same) {
+          flush();
+          if (c === " ") return;
+          cur = {
+            id: spans.length + 1, page: p, text: "", font: fname,
+            size: Math.round(size * 100) / 100, color: col, colorHex: rgbHex(col),
+            origin: [origin[0], origin[1]], bbox: box,
+            dir: lineDir, vertical: lineWmode === 1,
+          };
+        }
+        cur.text += c;
+        cur.bbox = [Math.min(cur.bbox[0], box[0]), Math.min(cur.bbox[1], box[1]),
+                    Math.max(cur.bbox[2], box[2]), Math.max(cur.bbox[3], box[3])];
+      },
+    });
+    flush();
+  }
+  spans.forEach((s, i) => (s.id = i + 1));
+  return { spans, pageCount: n, pageSizes };
+}
+
+function toRGB(c) {
+  if (!c || !c.length) return [0, 0, 0];
+  if (c.length === 1) return [c[0], c[0], c[0]];
+  if (c.length === 4) { // CMYK -> RGB (gần đúng)
+    const [C, M, Y, K] = c;
+    return [(1 - C) * (1 - K), (1 - M) * (1 - K), (1 - Y) * (1 - K)];
+  }
+  return [c[0], c[1], c[2]];
+}
+function rgbHex(c) {
+  return "#" + c.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, "0")).join("");
+}
+
+// ---------- 2. Render preview ----------
+function renderPages(bytes, zoom = 1.5) {
+  const doc = new mupdf.PDFDocument(bytes);
+  const out = [];
+  for (let p = 0; p < doc.countPages(); p++) {
+    const page = doc.loadPage(p);
+    const pix = page.toPixmap([zoom, 0, 0, zoom, 0, 0], mupdf.ColorSpace.DeviceRGB, false, true);
+    out.push(pix.asPNG());
+  }
+  return out;
+}
+
+// ---------- 3. Áp dụng sửa ----------
+// edits: { id: "nội dung mới" }, fontBytes: Uint8Array (file .ttf/.otf) hoặc null
+function applyEdits(bytes, spans, edits, { fontBytes = null, shrink = true } = {}) {
+  const doc = new mupdf.PDFDocument(bytes);
+  const font = fontBytes ? new mupdf.Font("UserFont", fontBytes) : new mupdf.Font("ja");
+  const fontRef = doc.addFont(font);           // nhúng font (Type0, Identity-H)
+  const byId = new Map(spans.map(s => [s.id, s]));
+  const changed = Object.entries(edits)
+    .map(([id, t]) => [byId.get(Number(id)), t])
+    .filter(([s, t]) => s && t !== s.text);
+  const warnings = [];
+
+  const pages = [...new Set(changed.map(([s]) => s.page))];
+  for (const pno of pages) {
+    const page = doc.loadPage(pno);
+    const items = changed.filter(([s]) => s.page === pno);
+
+    // A. Xoá chữ cũ (giữ ảnh, hình nền)
+    for (const [s] of items) {
+      const [x0, y0, x1, y1] = s.bbox;
+      const h = y1 - y0, w = x1 - x0;
+      const r = s.vertical
+        ? [x0 + w * 0.15, y0 + 0.3, x1 - w * 0.15, y1 - 0.3]
+        : [x0 + 0.3, y0 + h * 0.15, x1 - 0.3, y1 - h * 0.15];
+      const a = page.createAnnotation("Redact");
+      a.setRect(r);
+    }
+    page.applyRedactions(false, mupdf.PDFPage.REDACT_IMAGE_NONE,
+      mupdf.PDFPage.REDACT_LINE_ART_NONE, mupdf.PDFPage.REDACT_TEXT_REMOVE);
+
+    // B. Viết chữ mới
+    const inv = invert(page.getTransform()); // toạ độ trang -> toạ độ PDF
+    let ops = "";
+    for (const [s, newText] of items) {
+      if (!newText.trim()) continue;            // để trống = xoá chữ
+      const glyphs = [...newText].map(ch => font.encodeCharacter(ch));
+      if (glyphs.some(g => g === 0)) warnings.push(`ID ${s.id}: font không có một số ký tự trong "${newText}"`);
+      let size = s.size;
+      const [r, g, b] = s.color.map(v => v.toFixed(3));
+      if (!s.vertical) {
+        const width = glyphs.reduce((t, gid) => t + font.advanceGlyph(gid, 0), 0) * size;
+        const [dx, dy] = s.dir;
+        const boxW = Math.abs(dx) >= Math.abs(dy) ? s.bbox[2] - s.bbox[0] : s.bbox[3] - s.bbox[1];
+        if (shrink && width > boxW * 1.02 && width > 0) {
+          const ns = size * boxW / width;
+          warnings.push(`ID ${s.id}: chữ dài hơn ô cũ, đã tự co cỡ chữ ${s.size} → ${ns.toFixed(1)}`);
+          size = ns;
+        }
+        const [px, py] = apply(inv, s.origin);
+        // hướng chữ trong toạ độ PDF (hỗ trợ trang xoay / chữ nghiêng)
+        let ux = dx * inv[0] + dy * inv[2], uy = dx * inv[1] + dy * inv[3];
+        const L = Math.hypot(ux, uy) || 1; ux /= L; uy /= L;
+        const tm = [ux, uy, -uy, ux].map(v => v.toFixed(4)).join(" ");
+        ops += `BT /FEdit ${size.toFixed(2)} Tf ${r} ${g} ${b} rg ${tm} ${px.toFixed(2)} ${py.toFixed(2)} Tm <${hex(glyphs)}> Tj ET\n`;
+      } else {
+        // chữ dọc: viết từng ký tự từ trên xuống
+        const [x0, y0, x1] = s.bbox;
+        let y = y0 + size * 0.88;
+        for (const gid of glyphs) {
+          const adv = font.advanceGlyph(gid, 0) * size;
+          const x = x0 + ((x1 - x0) - adv) / 2;
+          const [px, py] = apply(inv, [x, y]);
+          ops += `BT /FEdit ${size.toFixed(2)} Tf ${r} ${g} ${b} rg 1 0 0 1 ${px.toFixed(2)} ${py.toFixed(2)} Tm <${hex([gid])}> Tj ET\n`;
+          y += size;
+        }
+        warnings.push(`ID ${s.id}: chữ dọc – nên kiểm tra kỹ preview`);
+      }
+    }
+    if (ops) appendContent(doc, page, fontRef, ops);
+  }
+
+  doc.subsetFonts();
+  const buf = doc.saveToBuffer("garbage=3,compress");
+  return { bytes: buf.asUint8Array().slice(), count: changed.length, warnings };
+}
+
+// Thêm font vào Resources và nối content stream mới (bọc nội dung cũ bằng q/Q)
+function appendContent(doc, page, fontRef, ops) {
+  const pageObj = page.getObject();
+  let res = pageObj.getInheritable("Resources");
+  if (res.isNull()) res = doc.newDictionary();
+  else res = copyDict(doc, res.resolve());
+  let fonts = res.get("Font");
+  fonts = fonts.isNull() ? doc.newDictionary() : copyDict(doc, fonts.resolve());
+  fonts.put("FEdit", fontRef);
+  res.put("Font", fonts);
+  pageObj.put("Resources", res);
+
+  const contents = pageObj.get("Contents");
+  const arr = doc.newArray();
+  arr.push(doc.addStream("q\n", {}));
+  if (contents.isArray()) contents.forEach(c => arr.push(c));
+  else if (!contents.isNull()) arr.push(contents);
+  arr.push(doc.addStream("\nQ\nq\n" + ops + "Q\n", {}));
+  pageObj.put("Contents", arr);
+}
+
+function copyDict(doc, d) {
+  const n = doc.newDictionary();
+  d.forEach((v, k) => n.put(k, v));
+  return n;
+}
+function hex(gids) { return gids.map(g => g.toString(16).padStart(4, "0")).join(""); }
+function apply(m, [x, y]) { return [x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5]]; }
+function invert([a, b, c, d, e, f]) {
+  const det = a * d - b * c;
+  return [d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det];
+}
+
+
+// ================= GIAO DIỆN =================
+
+const $ = (id) => document.getElementById(id);
+const ZOOM = 1.5;
+
+const state = {
+  ready: false,
+  pdfBytes: null, pdfName: "", fontBytes: null,
+  spans: [], pageSizes: [], edits: {},
+  origUrls: [], editedUrls: [], editedBytes: null,
+  view: "orig", selectedId: null,
+};
+
+// ---------- Khởi động: tải thư viện mupdf ----------
+(async () => {
+  try {
+    const mupdf = await import(MUPDF_URL);
+    setMupdf(mupdf);
+    state.ready = true;
+    setStatus("Sẵn sàng. Hãy chọn file PDF.", "ok");
+    refreshScanBtn();
+  } catch (e) {
+    console.error(e);
+    setStatus("Không tải được thư viện PDF: " + e.message, "err");
+  }
+})();
+
+// ---------- Tiện ích ----------
+function setStatus(msg, cls = "") { const s = $("status"); s.textContent = msg; s.className = "status " + cls; }
+function showLoading(text) { $("loadingText").textContent = text; $("loading").hidden = false; }
+function hideLoading() { $("loading").hidden = true; }
+const nextFrame = () => new Promise(r => setTimeout(r, 30));
+function esc(s) { return s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function toUrls(pngs) { return pngs.map(b => URL.createObjectURL(new Blob([b], { type: "image/png" }))); }
+function revoke(urls) { urls.forEach(u => URL.revokeObjectURL(u)); }
+function refreshScanBtn() { $("scanBtn").disabled = !(state.ready && state.pdfBytes); }
+
+// ---------- Chọn file (bấm hoặc kéo thả) ----------
+function setupDrop(dropId, inputId, onFile) {
+  const drop = $(dropId), input = $(inputId);
+  input.addEventListener("change", () => input.files[0] && onFile(input.files[0]));
+  ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", e => e.dataTransfer.files[0] && onFile(e.dataTransfer.files[0]));
+}
+
+setupDrop("pdfDrop", "pdfInput", async (file) => {
+  if (!/\.pdf$/i.test(file.name)) return setStatus("Hãy chọn file .pdf", "err");
+  state.pdfBytes = new Uint8Array(await file.arrayBuffer());
+  state.pdfName = file.name.replace(/\.pdf$/i, "");
+  $("pdfName").textContent = `${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)`;
+  $("pdfDrop").classList.add("has-file");
+  setStatus("Đã chọn file. Bấm \"Quét nội dung\".", "ok");
+  refreshScanBtn();
+});
+
+setupDrop("fontDrop", "fontInput", async (file) => {
+  state.fontBytes = new Uint8Array(await file.arrayBuffer());
+  $("fontName").textContent = "Font: " + file.name;
+  $("fontDrop").classList.add("has-file");
+  markDirty();
+});
+
+// ---------- 1. Quét ----------
+$("scanBtn").addEventListener("click", async () => {
+  showLoading("Đang quét nội dung…"); await nextFrame();
+  try {
+    const { spans, pageSizes } = scanPdf(state.pdfBytes);
+    state.spans = spans; state.pageSizes = pageSizes; state.edits = {};
+    state.selectedId = null;
+    revoke(state.origUrls); revoke(state.editedUrls);
+    state.editedUrls = []; state.editedBytes = null;
+    showLoading("Đang tạo preview…"); await nextFrame();
+    state.origUrls = toUrls(renderPages(state.pdfBytes, ZOOM));
+
+    const sel = $("pageSelect");
+    sel.innerHTML = `<option value="all">Tất cả trang</option>` +
+      pageSizes.map((_, i) => `<option value="${i}">Trang ${i + 1}</option>`).join("");
+
+    $("editCard").hidden = false; $("previewCard").hidden = false;
+    $("downloadBtn").disabled = true; $("editedTab").disabled = true; $("sideTab").disabled = true;
+    $("warnings").textContent = "";
+    setView("orig");
+    renderTable();
+
+    if (!spans.length) {
+      setStatus("⚠️ Không tìm thấy chữ nào. Có thể chữ đã bị chuyển thành outline trong Illustrator, hoặc PDF là ảnh scan.", "err");
+    } else {
+      setStatus(`✅ Quét xong: ${spans.length} đoạn chữ trên ${pageSizes.length} trang.`, "ok");
+    }
+  } catch (e) {
+    console.error(e); setStatus("Lỗi khi quét: " + e.message, "err");
+  } finally { hideLoading(); }
+});
+
+// ---------- 2. Bảng nội dung ----------
+function renderTable() {
+  const kw = $("searchInput").value.trim();
+  const pg = $("pageSelect").value;
+  const onlyChanged = $("onlyChanged").checked;
+  const rows = state.spans.filter(s => {
+    const cur = state.edits[s.id] ?? s.text;
+    if (pg !== "all" && s.page !== Number(pg)) return false;
+    if (onlyChanged && !(s.id in state.edits)) return false;
+    if (kw && !s.text.includes(kw) && !cur.includes(kw)) return false;
+    return true;
+  });
+  $("countInfo").textContent = `(${rows.length}/${state.spans.length} dòng · đã sửa ${Object.keys(state.edits).length})`;
+  $("spanTable").querySelector("tbody").innerHTML = rows.map(s => {
+    const cur = state.edits[s.id] ?? s.text;
+    const cls = [s.id in state.edits ? "edited" : "", s.id === state.selectedId ? "selected" : ""].join(" ");
+    return `<tr data-id="${s.id}" class="${cls}">
+      <td class="num">${s.id}</td><td class="num">${s.page + 1}</td>
+      <td class="orig">${esc(s.text)}</td>
+      <td><input data-id="${s.id}" value="${esc(cur)}"></td>
+      <td class="font">${esc(s.font)}</td><td class="num">${s.size}</td>
+      <td class="num"><span class="swatch" style="background:${s.colorHex}"></span>${s.colorHex}</td>
+      <td class="num">${s.vertical ? "Dọc" : "Ngang"}</td></tr>`;
+  }).join("") || `<tr><td colspan="8" style="text-align:center;color:#888;padding:20px">Không có dòng nào</td></tr>`;
+}
+
+const tbody = $("spanTable").querySelector("tbody");
+tbody.addEventListener("input", (e) => {
+  if (e.target.tagName !== "INPUT") return;
+  const id = Number(e.target.dataset.id);
+  const span = state.spans.find(s => s.id === id);
+  if (e.target.value === span.text) delete state.edits[id]; else state.edits[id] = e.target.value;
+  e.target.closest("tr").classList.toggle("edited", id in state.edits);
+  $("countInfo").textContent = $("countInfo").textContent.replace(/đã sửa \d+/, `đã sửa ${Object.keys(state.edits).length}`);
+  markDirty();
+});
+tbody.addEventListener("click", (e) => {
+  const tr = e.target.closest("tr[data-id]"); if (!tr) return;
+  state.selectedId = Number(tr.dataset.id);
+  tbody.querySelectorAll("tr.selected").forEach(r => r.classList.remove("selected"));
+  tr.classList.add("selected");
+  highlight(state.selectedId);
+});
+$("searchInput").addEventListener("input", renderTable);
+$("pageSelect").addEventListener("change", renderTable);
+$("onlyChanged").addEventListener("change", renderTable);
+$("shrinkCb").addEventListener("change", markDirty);
+
+function markDirty() {
+  if (state.editedBytes) {
+    $("downloadBtn").disabled = true;
+    $("warnings").textContent = "Bạn vừa thay đổi nội dung. Bấm \"Cập nhật preview\" để xem lại trước khi tải về.";
+  }
+}
+
+// ---------- 3. Cập nhật preview ----------
+$("updateBtn").addEventListener("click", async () => {
+  if (!Object.keys(state.edits).length) { $("warnings").textContent = "Chưa có nội dung nào được sửa."; return; }
+  showLoading("Đang cập nhật…"); await nextFrame();
+  try {
+    const res = applyEdits(state.pdfBytes, state.spans, state.edits,
+      { fontBytes: state.fontBytes, shrink: $("shrinkCb").checked });
+    state.editedBytes = res.bytes;
+    showLoading("Đang tạo preview…"); await nextFrame();
+    revoke(state.editedUrls);
+    state.editedUrls = toUrls(renderPages(res.bytes, ZOOM));
+    $("editedTab").disabled = false; $("sideTab").disabled = false; $("downloadBtn").disabled = false;
+    setView("edited");
+    const msgs = [`✅ Đã cập nhật ${res.count} chỗ. Kiểm tra preview, nếu ổn thì bấm "Tải về PDF".`];
+    if (!state.fontBytes) msgs.push("ℹ️ Chưa chọn file font nên đang dùng font Nhật mặc định. Muốn giống bản gốc, hãy chọn file font (.otf/.ttf).");
+    res.warnings.forEach(w => msgs.push("⚠️ " + w));
+    $("warnings").textContent = msgs.join("\n");
+    $("previewCard").scrollIntoView({ behavior: "smooth" });
+  } catch (e) {
+    console.error(e); $("warnings").textContent = "Lỗi khi cập nhật: " + e.message;
+  } finally { hideLoading(); }
+});
+
+$("resetBtn").addEventListener("click", () => {
+  if (Object.keys(state.edits).length && !confirm("Huỷ toàn bộ nội dung đã sửa?")) return;
+  state.edits = {}; state.editedBytes = null;
+  revoke(state.editedUrls); state.editedUrls = [];
+  $("downloadBtn").disabled = true; $("editedTab").disabled = true; $("sideTab").disabled = true;
+  $("warnings").textContent = "";
+  setView("orig"); renderTable();
+});
+
+// ---------- 4. Tải về ----------
+$("downloadBtn").addEventListener("click", () => {
+  if (!state.editedBytes) return;
+  const url = URL.createObjectURL(new Blob([state.editedBytes], { type: "application/pdf" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = `${state.pdfName}_edited.pdf`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+});
+
+// ---------- Preview ----------
+document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => !t.disabled && setView(t.dataset.view)));
+
+function pageBox(url, i, label) {
+  return `<div><div class="page-label">${label}</div><div class="page-box" data-page="${i}"><img src="${url}" alt="${label}"></div></div>`;
+}
+function setView(view) {
+  state.view = view;
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.view === view));
+  const pv = $("preview");
+  pv.className = "preview" + (view === "side" ? " side" : "");
+  if (view === "orig") pv.innerHTML = state.origUrls.map((u, i) => pageBox(u, i, `Bản gốc – Trang ${i + 1}`)).join("");
+  else if (view === "edited") pv.innerHTML = state.editedUrls.map((u, i) => pageBox(u, i, `Bản đã sửa – Trang ${i + 1}`)).join("");
+  else pv.innerHTML = state.origUrls.map((u, i) =>
+    `<div class="pair">${pageBox(u, i, `Bản gốc – Trang ${i + 1}`)}${pageBox(state.editedUrls[i], i, `Bản đã sửa – Trang ${i + 1}`)}</div>`).join("");
+  if (state.selectedId) highlight(state.selectedId, false);
+}
+
+function highlight(id, scroll = true) {
+  document.querySelectorAll(".hl").forEach(h => h.remove());
+  const s = state.spans.find(x => x.id === id); if (!s) return;
+  const [w, h, ox, oy] = state.pageSizes[s.page];
+  const boxes = document.querySelectorAll(`.page-box[data-page="${s.page}"]`);
+  boxes.forEach(box => {
+    const d = document.createElement("div");
+    d.className = "hl";
+    d.style.left = ((s.bbox[0] - ox) / w * 100) + "%";
+    d.style.top = ((s.bbox[1] - oy) / h * 100) + "%";
+    d.style.width = ((s.bbox[2] - s.bbox[0]) / w * 100) + "%";
+    d.style.height = ((s.bbox[3] - s.bbox[1]) / h * 100) + "%";
+    box.appendChild(d);
+  });
+  if (scroll && boxes[0]) boxes[0].querySelector(".hl").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+</script>
+</body>
+</html>
